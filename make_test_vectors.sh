@@ -20,3 +20,7 @@ ${GEN} json >${TEST_VECTORS}/test-vectors.json
 
 # Generate JSON test vectors for AES-256-CTR-HMAC
 ${GEN} json aes256-ctr-hmac sframe-aes256-ctr-hmac >${TEST_VECTORS}/test-vectors-aes256.json
+
+# Generate JSON test vectors for per-SSRC key derivation and ratcheting
+cargo run --example per_ssrc_test_vectors json \
+  >${TEST_VECTORS}/test-vectors-per-ssrc-key-derivation.json

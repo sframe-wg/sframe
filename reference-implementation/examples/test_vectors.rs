@@ -474,6 +474,125 @@ ct: {ct:4}
     }
 }
 
+mod per_ssrc_key_derivation {
+    use super::Hex;
+    use hex_literal::hex;
+    use serde::{Deserialize, Serialize};
+    use sframe_reference::{cipher::ALL_CIPHER_SUITES, *};
+
+    #[derive(Serialize, Deserialize)]
+    pub struct TestVector {
+        cipher_suite: u16,
+        base_key: Hex,
+        ssrc_a: u32,
+        ssrc_b: u32,
+        ssrc_key_a: Hex,
+        ssrc_key_a_1: Hex,
+        ssrc_key_a_2: Hex,
+        ssrc_key_b: Hex,
+        ssrc_key_b_1: Hex,
+        ssrc_key_b_2: Hex,
+    }
+
+    /// Derive the per-SSRC key, then ratchet it forward twice.  The per-SSRC derivation happens
+    /// once, at the start of the session; each ratchet step operates on the previous per-SSRC
+    /// key rather than revisiting the base key.
+    fn ssrc_keys(ssrc: u32, base_key: &[u8], cipher_suite: CipherSuite) -> [Vec<u8>; 3] {
+        let key = derive_ssrc_key(ssrc, base_key, cipher_suite.0);
+        let key_1 = ratchet_key(&key, cipher_suite.0);
+        let key_2 = ratchet_key(&key_1, cipher_suite.0);
+        [key, key_1, key_2]
+    }
+
+    impl TestVector {
+        fn new(cipher_suite: CipherSuite) -> Self {
+            // The SHA-512 suites use a longer base key.  These are the base keys that the
+            // per-SSRC vectors were first published with, so changing them changes every vector.
+            let base_key: Vec<u8> = match cipher_suite.0 {
+                0x0001..=0x0004 => hex!("000102030405060708090a0b0c0d0e0f").into(),
+                _ => hex!("000102030405060708090a0b0c0d0e0f"
+                          "101112131415161718191a1b1c1d1e1f")
+                .into(),
+            };
+            let ssrc_a = 0x12345678;
+            let ssrc_b = 0x98765432;
+
+            let [ssrc_key_a, ssrc_key_a_1, ssrc_key_a_2] =
+                ssrc_keys(ssrc_a, &base_key, cipher_suite);
+            let [ssrc_key_b, ssrc_key_b_1, ssrc_key_b_2] =
+                ssrc_keys(ssrc_b, &base_key, cipher_suite);
+
+            Self {
+                cipher_suite: cipher_suite.0,
+                base_key: Hex::from(base_key),
+                ssrc_a,
+                ssrc_b,
+                ssrc_key_a: Hex::from(ssrc_key_a),
+                ssrc_key_a_1: Hex::from(ssrc_key_a_1),
+                ssrc_key_a_2: Hex::from(ssrc_key_a_2),
+                ssrc_key_b: Hex::from(ssrc_key_b),
+                ssrc_key_b_1: Hex::from(ssrc_key_b_1),
+                ssrc_key_b_2: Hex::from(ssrc_key_b_2),
+            }
+        }
+
+        pub fn make_all() -> Vec<Self> {
+            ALL_CIPHER_SUITES
+                .iter()
+                .map(|&cipher_suite| Self::new(cipher_suite))
+                .collect()
+        }
+
+        pub fn verify(&self) -> bool {
+            let cipher_suite = CipherSuite(self.cipher_suite);
+
+            let [key_a, key_a_1, key_a_2] = ssrc_keys(self.ssrc_a, &self.base_key, cipher_suite);
+            let a_pass = self.ssrc_key_a == key_a
+                && self.ssrc_key_a_1 == key_a_1
+                && self.ssrc_key_a_2 == key_a_2;
+
+            let [key_b, key_b_1, key_b_2] = ssrc_keys(self.ssrc_b, &self.base_key, cipher_suite);
+            let b_pass = self.ssrc_key_b == key_b
+                && self.ssrc_key_b_1 == key_b_1
+                && self.ssrc_key_b_2 == key_b_2;
+
+            a_pass && b_pass
+        }
+    }
+
+    impl super::ToMarkdown for TestVector {
+        fn to_markdown(&self) -> String {
+            let TestVector {
+                cipher_suite,
+                base_key,
+                ssrc_a,
+                ssrc_b,
+                ssrc_key_a,
+                ssrc_key_a_1,
+                ssrc_key_a_2,
+                ssrc_key_b,
+                ssrc_key_b_1,
+                ssrc_key_b_2,
+            } = self;
+
+            format!(
+                "~~~ test-vectors
+cipher_suite: 0x{cipher_suite:04x}
+base_key: {base_key:10}
+ssrc_a: 0x{ssrc_a:08x}
+ssrc_b: 0x{ssrc_b:08x}
+ssrc_key_a: {ssrc_key_a:12}
+ssrc_key_a_1: {ssrc_key_a_1:14}
+ssrc_key_a_2: {ssrc_key_a_2:14}
+ssrc_key_b: {ssrc_key_b:12}
+ssrc_key_b_1: {ssrc_key_b_1:14}
+ssrc_key_b_2: {ssrc_key_b_2:14}
+~~~"
+            )
+        }
+    }
+}
+
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
@@ -547,6 +666,7 @@ enum TestVectorType {
     Aes256CtrHmac,
     SframeRfc,
     SframeAes256CtrHmac,
+    PerSsrcKeyDerivation,
 }
 
 trait ToMarkdown {
@@ -581,6 +701,13 @@ struct TestVectors {
 
     #[serde(skip_serializing_if = "Vec::is_empty", default = "Vec::new")]
     sframe_aes_256_ctr_hmac: Vec<sframe::TestVector>,
+
+    #[serde(
+        rename = "sframe_per_ssrc_key_derivation",
+        skip_serializing_if = "Vec::is_empty",
+        default = "Vec::new"
+    )]
+    per_ssrc_key_derivation: Vec<per_ssrc_key_derivation::TestVector>,
 }
 
 impl TestVectors {
@@ -591,6 +718,7 @@ impl TestVectors {
             aes_256_ctr_hmac: aes_256_ctr_hmac::TestVector::make_all(),
             sframe_rfc: sframe::TestVector::make_rfc(),
             sframe_aes_256_ctr_hmac: sframe::TestVector::make_aes_256_ctr_hmac(),
+            per_ssrc_key_derivation: per_ssrc_key_derivation::TestVector::make_all(),
         }
     }
 
@@ -617,6 +745,10 @@ impl TestVectors {
             tvs.sframe_aes_256_ctr_hmac = sframe::TestVector::make_aes_256_ctr_hmac();
         }
 
+        if which.contains(&TestVectorType::PerSsrcKeyDerivation) {
+            tvs.per_ssrc_key_derivation = per_ssrc_key_derivation::TestVector::make_all();
+        }
+
         tvs
     }
 
@@ -626,12 +758,14 @@ impl TestVectors {
         let aes_256_ctr_hmac = self.aes_256_ctr_hmac.iter().map(|tv| tv.verify());
         let sframe_rfc = self.sframe_rfc.iter().map(|tv| tv.verify());
         let sframe_aes_256_ctr_hmac = self.sframe_aes_256_ctr_hmac.iter().map(|tv| tv.verify());
+        let per_ssrc_key_derivation = self.per_ssrc_key_derivation.iter().map(|tv| tv.verify());
 
         header
             .chain(aes_128_ctr_hmac)
             .chain(aes_256_ctr_hmac)
             .chain(sframe_rfc)
             .chain(sframe_aes_256_ctr_hmac)
+            .chain(per_ssrc_key_derivation)
             .all(|x| x)
     }
 
@@ -660,6 +794,10 @@ impl TestVectors {
 
         if !self.sframe_aes_256_ctr_hmac.is_empty() {
             Self::print_md_all(&self.sframe_aes_256_ctr_hmac)
+        }
+
+        if !self.per_ssrc_key_derivation.is_empty() {
+            Self::print_md_all(&self.per_ssrc_key_derivation)
         }
     }
 }

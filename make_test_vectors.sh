@@ -20,3 +20,8 @@ ${GEN} json >${TEST_VECTORS}/test-vectors.json
 
 # Generate JSON test vectors for AES-256-CTR-HMAC
 ${GEN} json aes256-ctr-hmac sframe-aes256-ctr-hmac >${TEST_VECTORS}/test-vectors-aes256.json
+
+# Generate Markdown and JSON test vectors for per-SSRC key derivation and ratcheting, named as
+# draft-ietf-avtcore-rtp-sframe expects them to be
+${GEN} md per-ssrc-key-derivation >${TEST_VECTORS}/sframe-per-ssrc-key-derivation.md
+${GEN} json per-ssrc-key-derivation >${TEST_VECTORS}/test-vectors-per-ssrc-key-derivation.json

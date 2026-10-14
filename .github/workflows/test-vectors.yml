@@ -29,6 +29,7 @@ jobs:
       run: |
         cd reference-implementation
         cargo run --example test_vectors verify <../test-vectors/test-vectors.json
+        cargo run --example test_vectors verify <../test-vectors/test-vectors-per-ssrc-key-derivation.json
 
     - name: "Verify that Markdown test vectors are unmodified"
       run: |
